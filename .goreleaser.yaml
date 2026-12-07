@@ -63,31 +63,10 @@ changelog:
       - "^test:"
       - "^chore:"
 
-brews:
-  - name: agent-xray
-    repository:
-      owner: youbilin
-      name: homebrew-agent-xray
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    homepage: https://github.com/youbilin/agent-xray
-    description: Local AI agent traffic and Prompt Cache breakpoint inspector
-    install: |
-      bin.install "agentxray"
-    test: |
-      system "#{bin}/agentxray", "--version"
-    skip_upload: auto
-
-scoops:
-  - name: agent-xray
-    repository:
-      owner: youbilin
-      name: scoop-agent-xray
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    homepage: https://github.com/youbilin/agent-xray
-    description: Local AI agent traffic and Prompt Cache breakpoint inspector
-    license: MIT
-    skip_upload: auto
-
+# Homebrew / Scoop publishing needs two extra repositories you own plus a PAT
+# stored as HOMEBREW_TAP_TOKEN. It is intentionally not enabled here: a release
+# must never fail because an optional distribution channel is unconfigured.
+# See docs/RELEASE.md for the exact block to paste back in.
 release:
   draft: false
   prerelease: auto

@@ -82,7 +82,8 @@ go build -trimpath -o agentxray ./cmd/agentxray
 ```
 
 **Prebuilt binaries** are attached to each [release](https://github.com/youbilin/agent-xray/releases)
-(`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`).
+(`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, plus
+`checksums.txt`). Release mechanics live in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Use
 
