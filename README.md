@@ -1,5 +1,10 @@
 # agent-xray
 
+[![ci](https://github.com/youbilin/agent-xray/actions/workflows/ci.yml/badge.svg)](https://github.com/youbilin/agent-xray/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/youbilin/agent-xray)](https://github.com/youbilin/agent-xray/releases)
+[![go](https://img.shields.io/badge/go-1.24%20%C2%B7%20no%20deps-00ADD8)](go.mod)
+[![license](https://img.shields.io/badge/license-MIT-3b6ea5)](LICENSE)
+
 > **Stop paying for the same prompt twice.**
 > 免安装 MITM 证书的本地 AI Agent 流量透视与 Prompt Cache 断点诊断单二进制代理。
 
@@ -13,6 +18,8 @@ and priced the rebuild at 12.5× a cache read — `$0.0143` that did not need to
 # nothing to install, no root certificate, no config file
 agentxray wrap claude
 ```
+
+Grab a release binary, or `go build -trimpath -o agentxray ./cmd/agentxray`.
 
 That is the whole onboarding. `agentxray` starts a loopback proxy, points `ANTHROPIC_BASE_URL` and
 `OPENAI_BASE_URL` at it, launches the agent as a child process, and opens a DevTools panel at
