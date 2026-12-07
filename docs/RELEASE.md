@@ -26,9 +26,19 @@ sha256sum -c checksums.txt --ignore-missing
 
 ## Versioning
 
-The version string is compiled into the binary as `cmd/agentxray/main.go:version`. Keep it in step with
-the tag: `agentxray --version` is the first thing a user runs when something looks wrong, so it must
-match the release name.
+`version` in `cmd/agentxray/main.go` is a fallback for `go build` from a checkout. Release binaries get
+the tag injected at link time:
+
+```yaml
+ldflags:
+  - -s -w
+  - -X main.version={{ .Tag }}
+```
+
+`agentxray --version` is the first thing a user runs when something looks wrong, so check it on a
+downloaded artefact after tagging — a `v0.2.1` archive that reports `v0.2.0` means the ldflags stopped
+working. Keep the fallback string in the source at least roughly current so `go run` output is not
+wildly misleading either.
 
 ## Snapshot builds
 

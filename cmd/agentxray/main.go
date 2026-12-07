@@ -27,7 +27,10 @@ import (
 	"agent-xray/internal/ui"
 )
 
-const version = "v0.2.0"
+// version is overridden at build time by GoReleaser (-X main.version={{.Tag}}).
+// The value here is the fallback for `go run` and `go build` from a checkout, and
+// must match the version reported by the release it is closest to.
+var version = "v0.2.1"
 
 func printHelp() {
 	fmt.Printf(`agentxray (%s) - Local AI Agent Traffic & Prompt Cache Inspector
