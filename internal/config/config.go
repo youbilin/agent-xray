@@ -35,6 +35,11 @@ type Config struct {
 	BufferSize int
 	// PricingJSON optionally overrides the per-model price table.
 	PricingJSON string
+	// TerminalAlerts prints cache warnings to stderr (on by default: a warning
+	// nobody sees is not a warning).
+	TerminalAlerts bool
+	// TTLWarnSeconds is how long before cache expiry the terminal warns.
+	TTLWarnSeconds int64
 }
 
 // LoadFromEnv loads configuration from environment variables with safe loopback defaults.
@@ -55,6 +60,8 @@ func LoadFromEnv() Config {
 		MaxBodyBytes:         envInt64OrDefault("AGENTXRAY_MAX_BODY_BYTES", 8<<20),
 		BufferSize:           int(envInt64OrDefault("AGENTXRAY_BUFFER_SIZE", 200)),
 		PricingJSON:          envOrDefault("AGENTXRAY_PRICING_JSON", ""),
+		TerminalAlerts:       envBoolOrDefault("AGENTXRAY_TERMINAL_ALERTS", true),
+		TTLWarnSeconds:       envInt64OrDefault("AGENTXRAY_TTL_WARN_SECONDS", 60),
 	}
 }
 

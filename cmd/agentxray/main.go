@@ -12,12 +12,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"agent-xray/internal/analyzer"
 	"agent-xray/internal/config"
 	"agent-xray/internal/demo"
+	"agent-xray/internal/notify"
 	"agent-xray/internal/proxy"
 	"agent-xray/internal/redactor"
 	"agent-xray/internal/store"
@@ -50,6 +52,8 @@ Environment:
   AGENTXRAY_CACHE_TTL_SECONDS     prompt cache window    (default 300)
   AGENTXRAY_REDACT_SECRETS        outbound secret masking (default true)
   AGENTXRAY_TRACE_DIR             append JSONL traces here
+  AGENTXRAY_TERMINAL_ALERTS       cache warnings on stderr (default true)
+  AGENTXRAY_TTL_WARN_SECONDS      warn this long before expiry (default 60)
   AGENTXRAY_OPEN_UI               open the dashboard on start (default false)
 `, version)
 }
@@ -71,12 +75,51 @@ func applyPricingOverrides(cfg config.Config) {
 	analyzer.ApplyOverrides(overrides)
 }
 
+// startAlertLoop ticks the notifier once a second so the 5-minute cache window
+// produces a warning before it lapses, not after. It returns a stop func.
+func (rt *runtime) startAlertLoop() func() {
+	if rt.notifier == nil || !rt.cfg.TerminalAlerts {
+		return func() {}
+	}
+	ttl := time.Duration(rt.cfg.CacheTTLSeconds) * time.Second
+	done := make(chan struct{})
+	var once sync.Once
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-ticker.C:
+				rt.notifier.Tick(now, ttl)
+			}
+		}
+	}()
+	return func() { once.Do(func() { close(done) }) }
+}
+
+// isTerminal reports whether w is a character device, so colour escapes are only
+// written to a real console and never into a log file or a pipe.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice != 0
+}
+
 // runtime holds everything a `serve` or `wrap` invocation needs.
 type runtime struct {
-	cfg    config.Config
-	store  *store.Store
-	red    *redactor.Redactor
-	tracer *trace.Writer
+	cfg      config.Config
+	store    *store.Store
+	red      *redactor.Redactor
+	tracer   *trace.Writer
+	notifier *notify.Notifier
 }
 
 func boot(cfg config.Config) (*runtime, error) {
@@ -98,6 +141,11 @@ func boot(cfg config.Config) (*runtime, error) {
 		store:  store.New(cfg.BufferSize),
 		red:    red,
 		tracer: tracer,
+		notifier: notify.New(os.Stderr, notify.Options{
+			Enabled:    cfg.TerminalAlerts,
+			WarnBefore: time.Duration(cfg.TTLWarnSeconds) * time.Second,
+			Color:      isTerminal(os.Stderr),
+		}),
 	}, nil
 }
 
@@ -111,6 +159,8 @@ func (rt *runtime) startServers() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	proxyHandler.SetNotifier(rt.notifier)
+	stopAlerts := rt.startAlertLoop()
 
 	proxyLn, err := net.Listen("tcp", rt.cfg.ProxyAddr)
 	if err != nil {
@@ -143,6 +193,7 @@ func (rt *runtime) startServers() (func(), error) {
 	log.Printf("dashboard → %s", rt.cfg.UIURL())
 
 	return func() {
+		stopAlerts()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = proxySrv.Shutdown(ctx)

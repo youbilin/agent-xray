@@ -12,6 +12,7 @@ import (
 
 	"agent-xray/internal/analyzer"
 	"agent-xray/internal/config"
+	"agent-xray/internal/notify"
 	"agent-xray/internal/redactor"
 	"agent-xray/internal/store"
 	"agent-xray/internal/trace"
@@ -34,7 +35,12 @@ type Proxy struct {
 	tracker  *analyzer.TTLTracker
 	client   *http.Client
 	tracers  *trace.Writer
+	notifier *notify.Notifier
 }
+
+// SetNotifier attaches a terminal warning sink. It is optional: with no notifier
+// the proxy still records everything for the dashboard.
+func (p *Proxy) SetNotifier(n *notify.Notifier) { p.notifier = n }
 
 // Tracker exposes the prompt-cache TTL tracker so the dashboard can show the
 // live countdown for the newest turn.
@@ -301,6 +307,24 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ex.RequestBodyHead = head(outbound, 200_000)
 	ex.ResponseBodyHead = head([]byte(bodyText), 120_000)
 	ex.CacheSnapshot = reqForDiff
+
+	if p.notifier != nil && ex.ConvID != "" {
+		kind := ""
+		if ex.Diff.CacheBroken {
+			kind = "break"
+		}
+		p.notifier.Observe(ex.ConvID, notify.Event{
+			Kind:       kind,
+			Turn:       ex.Turn,
+			Model:      ex.Model,
+			BreakPath:  ex.Diff.BreakPath,
+			BreakByte:  ex.Diff.BreakOffset,
+			DeltaUSD:   ex.Diff.EstimatedDeltaUSD,
+			Multiple:   ex.Diff.CostMultiple,
+			TTLSeconds: p.cfg.CacheTTLSeconds,
+			Tokens:     ex.Breakdown.PrefixTokens,
+		})
+	}
 
 	if len(reqForDiff) > 0 && ex.ConvID != "" {
 		// The provider caches the prefix this turn wrote, so the TTL window for the

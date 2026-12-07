@@ -56,8 +56,15 @@ appended turn correctly reads as `intact`. When it does break, the panel names t
 **Dynamic value suspects.** Timestamps, UUIDs, `request_id`, `nonce`, long hex ids and unix epochs
 found inside what should have been a stable prefix.
 
-**TTL countdown.** A live clock on the 5-minute window, with the dollar delta between a cache read and
-a rebuild for the current prefix size.
+**TTL countdown, in the panel and in your terminal.** A live clock on the 5-minute window with the
+dollar delta between a cache read and a rebuild for the current prefix size — plus a stderr warning
+before it lapses, because you are looking at the agent, not the dashboard:
+
+```text
+expiring cache window on turn 12 expires in 58s — say something to keep it warm, or the next turn pays $1.05 (25.0×)
+cache turn 13 broke the prompt cache at system[0] (byte 468) — rebuilding this prefix costs $0.0143, 12.5× a cache read
+expired cache window on turn 13 lapsed (5m12s idle) — the next request rebuilds 210k tokens at $1.05
+```
 
 **Provider usage, honestly labelled.** Cache read/write/input/output counters are parsed out of the SSE
 stream when the provider reports them; when it does not, the panel says so and shows an estimate from
@@ -133,6 +140,8 @@ Everything is environment-driven; `.env.example` lists every knob.
 | `AGENTXRAY_BUFFER_SIZE` | `200` | exchanges kept in the in-memory ring |
 | `AGENTXRAY_TRACE_DIR` | *(off)* | append every exchange to `trace-*.jsonl` |
 | `AGENTXRAY_DEMO_TRACE` | `false` | seed the dashboard with a demo session |
+| `AGENTXRAY_TERMINAL_ALERTS` | `true` | stderr warnings on break / imminent expiry |
+| `AGENTXRAY_TTL_WARN_SECONDS` | `60` | how long before expiry the terminal warns |
 | `AGENTXRAY_ALLOW_PUBLIC_BIND` | `false` | escape hatch for a non-loopback bind |
 
 ## Export a session

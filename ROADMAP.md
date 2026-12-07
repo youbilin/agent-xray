@@ -68,7 +68,8 @@
 | GoReleaser + GitHub Actions 单二进制发布 | ✅ | `.goreleaser.yaml`、`ci.yml`、`release.yml`；Homebrew/Scoop 上传需自建 tap 仓库并配置 token |
 | 本地 Ollama / OpenRouter 端点适配 | ⏳ 待做 | 路由已留 `/_anthropic/`、`/_openai/` 前缀显式通道；格式解析仍按 Anthropic/OpenAI 处理 |
 | Gemini `contents` 解析 | ⏳ 待做 | 已能识别该形态并透传，但尚未按 Gemini 语义做字段级归因 |
-| 桌面/终端预警通知 | ⏳ 待做 | 目前只有 UI 内的 TTL 倒计时 |
+| 终端预警（断裂 / 即将过期 / 已过期） | ✅ | stderr 输出，默认开启，可用 `AGENTXRAY_TERMINAL_ALERTS=false` 关闭 |
+| 桌面通知 | ⏳ 待做 | 终端与 UI 已有；系统级通知尚未接入 |
 
 ---
 
@@ -98,6 +99,6 @@
 ## 5. 下一步
 
 - [ ] Gemini / Ollama 字段级归因
-- [ ] 终端与桌面通知（TTL 剩余 60s / 检测到断裂时）
+- [ ] 桌面系统通知（终端与 UI 已覆盖）
 - [ ] 多会话视图（当前只按单会话配对 diff）
 - [ ] 价格表在线更新开关（当前仅支持 `AGENTXRAY_PRICING_JSON` 覆盖）
