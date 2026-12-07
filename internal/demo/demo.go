@@ -48,6 +48,9 @@ func Seed(st *store.Store) {
 			ex.Diff = analyzer.DiffRequests(prev, raw, 300, price, false)
 			ex.Diff.TTLRemainingSec = int64(300 - i*95)
 		}
+		// Demo rows carry their own countdown value so the TTL panel is populated
+		// without a live tracker.
+		ex.Diff.TTLRemainingSec = int64(480 - i*95)
 		// Usage: the cache hit collapses after the seeded break, which is the
 		// whole point of the demo.
 		if i >= 3 && ex.Diff.CacheBroken {

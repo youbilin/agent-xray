@@ -169,6 +169,23 @@
   .pathline { grid-column: 1 / -1; font-family: var(--mono); font-size: 11.5px; color: var(--dim); margin-top: 6px; }
   .pathline code { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); padding: 1px 5px; border-radius: 3px; }
 
+  /* cache-ttl countdown */
+  .ttl {
+    grid-column: 1 / -1; margin-top: 14px; padding-top: 12px;
+    border-top: 1px solid var(--hair);
+  }
+  .ttl-head { display: flex; align-items: baseline; justify-content: space-between; }
+  .ttl-head .label { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ttl-head strong {
+    font-family: var(--mono); font-size: 16px; font-weight: 600;
+    font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--sage);
+  }
+  .ttl.lapsed .ttl-head strong { color: var(--fracture); }
+  .ttl-track { height: 3px; margin-top: 6px; border-radius: 2px; background: var(--hair); overflow: hidden; }
+  .ttl-fill { height: 100%; width: 100%; background: var(--sage); transition: width 1s linear; }
+  .ttl.lapsed .ttl-fill { background: var(--fracture); }
+  .ttl span:last-child { display: block; margin-top: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+
   /* byte spine */
   .spine { margin-top: 14px; }
   .spine-ruler { position: relative; height: 26px; border-radius: 4px; overflow: hidden; background: var(--hair); }
@@ -244,6 +261,15 @@
     .detail { padding: 18px 16px 60px; }
     .treemap-wrap { grid-template-columns: 1fr; }
     .topstats .topstat:nth-child(n+3) { display: none; }
+  }
+  @media (max-width: 620px) {
+    .topbar { padding: 12px 14px; gap: 10px; flex-wrap: wrap; }
+    .topstats { display: none; }
+    .topbar .ghost { padding: 5px 9px; }
+    .verdict { grid-template-columns: 1fr; }
+    .verdict .delta { text-align: left; margin-top: 8px; }
+    .verdict .delta strong { font-size: 17px; }
+    svg.treemap { height: 180px; }
   }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }
@@ -473,12 +499,52 @@
       ]));
     } else if (d.ttl_remaining_sec != null && d.ttl_remaining_sec > 0) {
       wrap.appendChild(el('div', { class: 'pathline' }, [
-        document.createTextNode('cache window has '),
+        document.createTextNode('cache window had '),
         el('code', { text: d.ttl_remaining_sec + 's' }),
         document.createTextNode(' left at capture time')
       ]));
     }
+
+    // Live TTL countdown: the 5-minute window is the whole product thesis, so it
+    // gets its own ticking element rather than a static number in a caption.
+    if (ttl && ttl.tracked && ttl.remaining_sec != null) {
+      const box = el('div', { class: 'ttl' });
+      const bar = el('div', { class: 'ttl-track' });
+      const fill = el('div', { class: 'ttl-fill' });
+      bar.appendChild(fill);
+      const value = el('strong', { text: formatClock(ttl.remaining_sec) });
+      const caption = el('span', {
+        text: ttl.expired
+          ? 'window lapsed — the next turn pays a full rebuild'
+          : `left on the 5-minute cache · rebuild would cost ${fmtUSD(ttl.rebuild_usd || 0)} (${ttl.multiple || '–'}×)`
+      });
+      box.appendChild(el('div', { class: 'ttl-head' }, [
+        el('span', { class: 'label', text: 'time to cache expiry' }), value
+      ]));
+      box.appendChild(bar);
+      box.appendChild(caption);
+      if (ttl.expired) box.classList.add('lapsed');
+      wrap.appendChild(box);
+
+      const startedAt = Date.now();
+      const start = ttl.remaining_sec;
+      const total = ttl.ttl_seconds || 300;
+      const tick = () => {
+        if (!box.isConnected) return;
+        const left = Math.max(0, start - Math.round((Date.now() - startedAt) / 1000));
+        value.textContent = formatClock(left);
+        fill.style.width = Math.max(0, Math.min(100, (left / total) * 100)).toFixed(2) + '%';
+        if (left === 0) { box.classList.add('lapsed'); return; }
+        requestAnimationFrame(() => setTimeout(tick, 1000));
+      };
+      tick();
+    }
     return wrap;
+  }
+
+  function formatClock(sec) {
+    const s = Math.max(0, Math.round(sec));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   }
 
   function spineBlock(ex) {

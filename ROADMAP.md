@@ -1,88 +1,103 @@
 # Agent X-Ray 开发实施路线图（ROADMAP）
 
-## 1. 核心架构与数据流转
+> 状态以本文件为准：P0 与 P1 已落地并有测试覆盖，P2 的发布工程已完成，剩余为「待验证/待做」。
 
-Agent X-Ray 采用 **“官方 `BASE_URL` 透明接管 + 零缓冲流式 Tap + 三大诊断引擎 + 内嵌 Web DevTools”** 架构：
+## 1. 核心架构与数据流转
 
 ```text
 [Claude Code / Codex / OpenCode]
    │  ANTHROPIC_BASE_URL=http://127.0.0.1:8787
    ▼
-[1. 透明代理层 internal/proxy]
-   ├──▶ [2. 出站隐私脱敏 Redactor] ── 替换为 __AXR_SECRET_N__ 占位符
-   ├──▶ [3. 上下文树图 Analyzer]   ── 拆解 System / MCP Tools / History / Thinking 占比
-   ├──▶ [4. 缓存断点 Diff 引擎]    ── 与上一轮稳定前缀逐字节比对 + 300s TTL 倒计时
-   │
-   ▼ (HTTPS 直连上游 api.anthropic.com / api.openai.com，SSE 零缓冲实时 Flush)
-   │
-   ◀── [SSE 流式响应回传] ──▶ 本地状态机无感回填 __AXR_SECRET_N__ ──▶ 返回给 Agent CLI
-   │
-   ▼ (异步写入内存环形缓冲 + 推送至 UI)
-[5. 内嵌 Chrome DevTools UI (127.0.0.1:8788)]
+[1. 透明代理层 internal/proxy]      —— 零缓冲 SSE 透传、供应商路由、early publish
+   ├──▶ [2. 出站隐私脱敏 Redactor]  —— __AXR_SECRET_N__ 占位符 + 分块边界安全回填
+   ├──▶ [3. 上下文树图 Analyzer]    —— System / MCP Tool Schema / History / Tool Result / Thinking
+   ├──▶ [4. 缓存断点 Diff 引擎]     —— 规范化字节级前缀比对 + 字段归因 + 300s TTL
+   ▼
+[上游 api.anthropic.com / api.openai.com]（HTTPS 直连，不做任何 TLS 拦截）
+   ▼
+[5. 环形缓冲 internal/store] ──▶ [6. 内嵌 DevTools UI (127.0.0.1:8788)]
 ```
 
 ### 关键模块职责
-- **`internal/proxy/proxy.go`**：处理多端点路由、请求体复制镜像（不阻断主链路）、SSE `FlushInterval = -1` 实时流式透传与响应 Usage 统计提取。
-- **`internal/analyzer/context_tree.go`**：解析请求体内的 System Block、按 MCP Server 分组的 Tool Schema、历史消息与 Tool Return 体积占比。
-- **`internal/analyzer/cache_diff.go`**：精确比对相邻两轮请求的 Prompt Prefix，定位打破缓存的首个字节偏移（如动态时间、乱序 Tool 定义），并换算 5 分钟 TTL 过期导致的美元重建损失。
-- **`internal/redactor/redactor.go`**：在请求离开本机前脱敏私钥/API Key/PII，并在响应返回给本地 Agent 时恢复原始值。
+
+- **`internal/proxy`**：请求体只读一次（既要转发又要分析）；先按路径、再按 header、最后按 body 形态判断供应商；
+  上游一响应就先 `store.Add`，让 UI 在流式输出过程中就能看到本轮；SSE 逐块 `Flush`，
+  仅保留不超过一个占位符长度的尾部缓冲。
+- **`internal/analyzer`**：
+  - `context_tree.go`：按 block 归因字节/Token，工具定义按 `mcp__server__tool` 前缀分组，并给出组内最大 schema。
+  - `cache_diff.go`：`canonicalStream` 先规范化（字段定序、key 排序、会话永远排最后），再做字节比对，
+    因此"追加一轮"和"key 乱序"不会误判为断点，而注入的时间戳会被精确定位到 `system[0]`。
+  - `pricing.go`：按百万 token 的 input/output/cache-read/cache-write 定价，模型最长前缀匹配，未知模型走中间价兜底。
+- **`internal/redactor`**：17 类凭证规则 + 熵启发式；`StreamRehydrator` 只在尾部可能构成占位符前缀时暂存，
+  保证 `__AXR_SECRET_1__` 被 SSE 分块切断也能完整还原。
+- **`internal/store`**：环形缓冲 + SSE 订阅扇出 + 用量解析（Anthropic `message_start`/`message_delta`、
+  OpenAI `usage` / `*_tokens_details`）+ 会话键。
+- **`internal/ui`**：`embed.FS` 单页面板（树图、字节脊柱、TTL 倒计时、嫌疑项、正文高亮）+ JSON/SSE 端点。
 
 ---
 
 ## 2. 分阶段实施计划
 
-### P0：最小可用 MVP（Week 1，单命令可用）
-- **具体任务**：
-  1. 完成 `agentxray wrap <cmd>`（如 `agentxray claude`），自动注入 `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` 启动子进程并在退出时回收代理。
-  2. 实现 SSE 流式响应零阻塞透传（支持 `text/event-stream` 逐帧 Flush，不增加首字延迟 TTFT），兼容 gzip 透传或按需解压解析 Usage。
-  3. 完善 `AnalyzePayload`，细分 `system`、每个 MCP Tool Schema、`tool_result` 与 `thinking` 的字节/估算 Token 占比，并在 Web UI 中渲染交互式矩阵树图（Treemap）。
-- **验收标准**：
-  - 一行 `agentxray wrap claude` 正常启动并完成多轮对话，终端交互延迟无感知。
-  - Web UI 实时刷新每轮请求树图，能准确标出体积最大的 Top 3 上下文来源。
+### P0：最小可用 MVP —— ✅ 完成
 
-### P1：核心亮点（Week 2，缓存断点与隐私护栏）
-- **具体任务**：
-  1. 实现 JSON 规范化 + **字节级 Prompt Cache 断点 Diff 视图**，红绿高亮“从哪一字符开始前缀失效”。
-  2. 实现 **5 分钟 TTL 倒计时与桌面/终端预警**：记录上次命中缓存时间戳，在倒计时最后 30 秒提示并估算一次重建将多花多少美元（如 210K 上下文 `$0.04 -> $1.05`）。
-  3. 升级 `Redactor` 为支持 SSE 分块边界状态机的流式脱敏器（内置高熵密钥、AWS/OpenAI/GitHub/Bearer Token 与邮箱规则），保证占位符被 SSE chunk 拆断时也能完整回填。
-- **验收标准**：
-  - 构造动态时间戳导致缓存失效的测试对话，UI 能在 100ms 内准确标出破坏前缀的精确字段与美元损失估算。
-  - 构造跨 SSE chunk 边界拆分的 `__AXR_SECRET_1__`，本地 Agent 收到的最终文本 100% 完整还原。
+| 任务 | 状态 | 说明 |
+| --- | --- | --- |
+| `agentxray wrap <cmd>` 注入 `*_BASE_URL` 并管理子进程生命周期 | ✅ | 已验证：子进程拿到代理地址，原上游地址保留在 `AGENTXRAY_ORIGINAL_ANTHROPIC_BASE_URL` |
+| SSE 零阻塞透传 | ✅ | 测试断言首个事件先于流结束到达客户端 |
+| 上下文细分（system / 按 MCP 分组的 tools / history / tool_result / thinking） | ✅ | 含 OpenAI Responses API 的 `input` 形态 |
+| Web UI 实时树图 + Top-N 占比 | ✅ | SSE 推送 + 轮询兜底 |
 
-### P2：完善与发布（Week 3，跨协议与单二进制分发）
-- **具体任务**：
-  1. 适配 OpenAI Responses API、Gemini Endpoint 与本地 Ollama/OpenRouter 格式解析。
-  2. 增加脱敏后的会话 Trace 导出（JSONL / 分享 HTML 报告），方便提交 Bug 或做成本复盘。
-  3. 配置 GoReleaser + GitHub Actions，一键发布 macOS / Linux / Windows 单二进制，并接入 Homebrew Tap 与 Scoop Bucket。
-- **验收标准**：
-  - 支持 `brew install` / `scoop install` / 直接下载单个二进制零配置跑通 Claude Code 与 Codex。
+**验收**：`go test ./...` 全绿；`examples/demo_session.sh` 跑通真实代理链路并产出 1 次可解释的缓存断裂。
 
----
+### P1：核心亮点 —— ✅ 完成
 
-## 3. 高星增长点与差异化定位
+| 任务 | 状态 | 说明 |
+| --- | --- | --- |
+| JSON 规范化 + 字节级断点定位 | ✅ | 归因到 `system[0]` / `tools[7]` / `messages[12].content[0]` 级别 |
+| 字段前后文高亮 | ✅ | 断点前后 60 字节，换行可视化为 `⏎` |
+| 5 分钟 TTL 倒计时 + 成本换算 | ✅ | UI 实时走秒；`ttl_remaining_sec` / `estimated_delta_usd` / `cost_multiple` |
+| 动态值嫌疑项 | ✅ | RFC3339、UUID、date、长 hex、Unix 时间戳、`request_id`/`nonce` 等 key |
+| 流式脱敏状态机 | ✅ | 测试覆盖"在每一个字节偏移处切开占位符" |
+| 高熵/AWS/GitHub/Bearer 等规则 | ✅ | 17 类 + 可关闭的熵启发式 |
 
-- **明确的市场空白**：日志事后统计 CLI `ccusage` 已达 1.97 万★（月下载破百万），状态栏工具 `claude-hud` 达 2.93 万★，但**本地实时流量透视代理领域尚无 2,000★ 统治者**——早期标杆 `claude-trace` 因原生二进制失效停更，后续 `ccglass`（~940★）、`context-lens`（~388★）与依赖 mitmproxy 的 `llm-interceptor`（~81★）均存在配置繁琐或功能缺口。
-- **差异化卖点**：
-  1. **免 MITM 证书零侵入**：一行命令基于官方 `BASE_URL` 接管，企业电脑无管理员权限也能直接跑。
-  2. **直击“23.1% 缓存失效隐性账单”**：同类工具大多只算事后 Token 总数，本工具直接高亮“哪一字节打破了前缀缓存”与“倒杯咖啡 8 分钟多花了 25 倍成本”。
-  3. **可逆脱敏闭环**：在供应链安全焦虑高的当下，保证私钥不出本机同时不影响本地代码修复。
-- **Demo 展示策略与推广切入**：
-  - README 首屏放两张震撼图：**“隐形吸金 MCP 插件树图”** + **“5 分钟缓存失效导致 $0.04 暴涨至 $1.05 的 Diff 高亮动图”**。
-  - 推广聚焦 `r/ClaudeCode`、`r/ClaudeAI` 对账单黑箱和隐性 Token 消耗抱怨最密集的讨论区，以及 Hacker News Show HN、V2EX、Linux.do。
+### P2：完善与发布 —— 大部分完成
+
+| 任务 | 状态 | 说明 |
+| --- | --- | --- |
+| Trace 导出（JSONL / 单文件 HTML 报告） | ✅ | 无脚本、无外链，导出前已脱敏 |
+| GoReleaser + GitHub Actions 单二进制发布 | ✅ | `.goreleaser.yaml`、`ci.yml`、`release.yml`；Homebrew/Scoop 上传需自建 tap 仓库并配置 token |
+| 本地 Ollama / OpenRouter 端点适配 | ⏳ 待做 | 路由已留 `/_anthropic/`、`/_openai/` 前缀显式通道；格式解析仍按 Anthropic/OpenAI 处理 |
+| Gemini `contents` 解析 | ⏳ 待做 | 已能识别该形态并透传，但尚未按 Gemini 语义做字段级归因 |
+| 桌面/终端预警通知 | ⏳ 待做 | 目前只有 UI 内的 TTL 倒计时 |
 
 ---
 
-## 4. 技术难点与避坑指南
+## 3. 差异化定位
 
-1. **SSE 流式响应切忌全量缓冲**：
-   - *风险*：如果在代理层等待整个 SSE 响应读完再解析转发，会严重拖慢首字延迟甚至导致 Agent CLI 超时。
-   - *对策*：必须使用 `io.TeeReader` 或自定义 `ResponseWriter` 边 Flush 给下游 Agent、边旁路拷贝进解析器；仅在单次 `data:` 行结束时解析 `usage` 事件。
-2. **gzip / zstd 压缩与流式分块**：
-   - *风险*：上游默认按 `Accept-Encoding: gzip` 压缩返回体，直接正则/字节扫描脱敏占位符会失效。
-   - *对策*：代理向上游转发需要脱敏回填的请求时，剥离压缩头或透明解压流式响应后再按原样/明文回写本地 CLI（本地 loopback 传输无需压缩）。
-3. **占位符跨 SSE Chunk 边界被截断**：
-   - *风险*：上游可能把 `__AXR_SECRET_1__` 拆在两个连续 SSE chunk 中（如 `__AXR_` 和 `SECRET_1__`），简单字符串替换会漏还原。
-   - *对策*：在 `Redactor` 中维护一个最大长度为占位符前缀的滑动前缀缓冲区，当尾部匹配 `__AXR_` 前缀时暂存等待下一个字节确认后再 Flush。
-4. **安全底线：死守 `127.0.0.1`**：
-   - *风险*：代理可能携带明文 API Key 与企业代码上下文，若监听 `0.0.0.0` 极易被同局域网扫描窃取。
-   - *对策*：默认强绑定 `127.0.0.1`，若检测到非回环绑定需求需显式传入危险确认标志。
+- **免 MITM 证书零侵入**：企业电脑无管理员权限也能直接跑。
+- **直击缓存失效的隐性账单**：不做事后总量统计，直接给出"哪个字节、哪个字段、多花多少钱"。
+- **可逆脱敏闭环**：私钥不出本机，同时不打断本地代码修复流程。
+- **诚实的数字**：provider 没报 usage 就明说，并用请求估算，而不是伪造精确值。
+
+---
+
+## 4. 技术难点与避坑记录
+
+1. **SSE 全量缓冲会毁掉 TTFT**：必须边 Flush 给下游、边旁路拷贝进解析器。
+   实测做法：`writeChunk` 内每次 `Flush()`，只在流结束才汇总 usage。
+2. **gzip 会让占位符扫描失效**：向上游强制 `Accept-Encoding: identity`，代价是大响应多一些 CPU。
+3. **占位符跨 chunk 被截断**：`partialPlaceholderTail` 只回退"可能构成占位符前缀"的尾部，
+   不会因为普通下划线文本而永久滞留字节。
+4. **JSON key 乱序 ≠ 缓存断裂**：这是同类工具最常见的误报来源，规范化后才能得到有意义的结论。
+5. **会话键不能用 system prompt**：注入时间戳正是要抓的问题，把它算进会话键会让断裂轮被当成"新会话"，
+   从而吞掉最有价值的那条告警。
+6. **安全底线**：默认强绑 `127.0.0.1`，非回环绑定必须显式确认。
+
+---
+
+## 5. 下一步
+
+- [ ] Gemini / Ollama 字段级归因
+- [ ] 终端与桌面通知（TTL 剩余 60s / 检测到断裂时）
+- [ ] 多会话视图（当前只按单会话配对 diff）
+- [ ] 价格表在线更新开关（当前仅支持 `AGENTXRAY_PRICING_JSON` 覆盖）

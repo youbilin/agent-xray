@@ -1,0 +1,98 @@
+version: 2
+
+project_name: agent-xray
+
+before:
+  hooks:
+    - go test ./... -count=1
+
+builds:
+  - id: agentxray
+    main: ./cmd/agentxray
+    binary: agentxray
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+      - .env.example
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  groups:
+    - title: features
+      regexp: '^feat'
+      order: 0
+    - title: fixes
+      regexp: '^fix'
+      order: 1
+    - title: other
+      order: 999
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+brews:
+  - name: agent-xray
+    repository:
+      owner: youbilin
+      name: homebrew-agent-xray
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    homepage: https://github.com/youbilin/agent-xray
+    description: Local AI agent traffic and Prompt Cache breakpoint inspector
+    install: |
+      bin.install "agentxray"
+    test: |
+      system "#{bin}/agentxray", "--version"
+    skip_upload: auto
+
+scoops:
+  - name: agent-xray
+    repository:
+      owner: youbilin
+      name: scoop-agent-xray
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    homepage: https://github.com/youbilin/agent-xray
+    description: Local AI agent traffic and Prompt Cache breakpoint inspector
+    license: MIT
+    skip_upload: auto
+
+release:
+  draft: false
+  prerelease: auto
+  footer: |
+    **Verify the download**: `sha256sum -c checksums.txt`
+
+    Run it without installing anything: `./agentxray serve`, then point an agent at
+    `http://127.0.0.1:8787` and open `http://127.0.0.1:8788`.

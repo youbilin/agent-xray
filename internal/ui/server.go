@@ -127,9 +127,6 @@ func (s *Server) handleExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ttlFor(ex *store.Exchange) map[string]any {
-	if ex.TTLKey == "" {
-		return map[string]any{"tracked": false}
-	}
 	price := analyzer.DefaultPrice(ex.Model)
 	prefixTokens := ex.Breakdown.PrefixTokens
 	if prefixTokens == 0 {
@@ -137,19 +134,29 @@ func (s *Server) ttlFor(ex *store.Exchange) map[string]any {
 	}
 	cached := price.Cost(prefixTokens, analyzer.PrefixCacheRead)
 	rebuild := price.Cost(prefixTokens, analyzer.PrefixCacheWrite)
-	out := map[string]any{
-		"tracked":     true,
-		"ttl_seconds": s.cfg.CacheTTLSeconds,
-		"cached_usd":  round6(cached),
-		"rebuild_usd": round6(rebuild),
-		"delta_usd":   round6(rebuild - cached),
-		"multiple":    multiple(cached, rebuild),
+
+	// Prefer the live tracker; fall back to the value captured with the exchange
+	// (demo data and replayed traces have no live timer).
+	remaining := int64(-1)
+	expired := false
+	if ex.TTLKey != "" {
+		if rem, ok := s.tracker.Remaining(ex.TTLKey, time.Now()); ok {
+			remaining, expired = int64(rem.Seconds()), rem <= 0
+		}
 	}
-	if remain, ok := s.tracker.Remaining(ex.TTLKey, time.Now()); ok {
-		out["remaining_sec"] = int64(remain.Seconds())
-		out["expired"] = remain <= 0
+	if remaining < 0 && ex.Diff.TTLRemainingSec > 0 {
+		remaining, expired = ex.Diff.TTLRemainingSec, ex.Diff.TTLExpired
 	}
-	return out
+	return map[string]any{
+		"tracked":       remaining >= 0,
+		"ttl_seconds":   s.cfg.CacheTTLSeconds,
+		"cached_usd":    round6(cached),
+		"rebuild_usd":   round6(rebuild),
+		"delta_usd":     round6(rebuild - cached),
+		"multiple":      multiple(cached, rebuild),
+		"remaining_sec": remaining,
+		"expired":       expired,
+	}
 }
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,27 @@
+# build artefacts
 agentxray
 agentxray.exe
 bin/
+dist/
+
+# local configuration and env files
 .env
+.env.local
+
+# runtime output
 *.log
 coverage.out
+trace-*.jsonl
+report-*.html
+
+# editor and OS noise
 .DS_Store
+.idea/
+.vscode/
+
+# tooling scratch space
+.playwright-cli/
+.shots/
+
+# windows build leftovers
+*.exe~
