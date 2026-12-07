@@ -53,8 +53,11 @@ type Exchange struct {
 	Price     analyzer.Price            `json:"price"`
 	CostUSD   float64                   `json:"cost_usd"`
 
-	CacheHit bool   `json:"cache_hit"`
-	Error    string `json:"error,omitempty"`
+	// CacheRead is true when the provider reported a non-zero cache-read count.
+	// It is NOT "this turn reused the cache": a turn can read a partial prefix and
+	// still have fractured it further on. Use Diff.CacheBroken for that question.
+	CacheRead bool   `json:"cache_read"`
+	Error     string `json:"error,omitempty"`
 
 	RequestBodyHead  string `json:"request_head"`
 	ResponseBodyHead string `json:"response_head"`
@@ -200,6 +203,23 @@ func (s *Store) Get(id string) *Exchange {
 	return nil
 }
 
+// LastComparable returns the newest exchange of a conversation that actually
+// carries a request snapshot. A failed request (upstream 502, timeout, 429) must
+// not break the diff chain for the rest of the session: the next turn should
+// still be compared against the last turn we could analyse.
+func (s *Store) LastComparable(convID string) *Exchange {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	start := (s.head - s.size + s.cap) % s.cap
+	for i := s.size - 1; i >= 0; i-- {
+		ex := s.items[(start+i)%s.cap]
+		if ex != nil && ex.ConvID == convID && len(ex.CacheSnapshot) > 0 {
+			return ex
+		}
+	}
+	return nil
+}
+
 // LastForConversation returns the newest exchange of a conversation, used to
 // diff the current request against the previous turn.
 func (s *Store) LastForConversation(convID string) *Exchange {
@@ -252,7 +272,7 @@ type Stats struct {
 	Capacity    int       `json:"capacity"`
 	StartedAt   time.Time `json:"started_at"`
 	UptimeSec   int64     `json:"uptime_sec"`
-	CacheHits   int       `json:"cache_hits"`
+	CacheReads  int       `json:"cache_reads"`
 	CacheBreaks int       `json:"cache_breaks"`
 	WastedUSD   float64   `json:"wasted_usd"`
 }
@@ -271,7 +291,7 @@ func (s *Store) Stats() Stats {
 	}
 	for _, ex := range items {
 		if ex.Usage.CacheReadTokens > 0 {
-			st.CacheHits++
+			st.CacheReads++
 		}
 		if ex.Diff.CacheBroken {
 			st.CacheBreaks++

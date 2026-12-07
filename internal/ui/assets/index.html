@@ -468,8 +468,8 @@
       }
       const chip = ex.broken
         ? el('span', { class: 'chip miss', text: 'prefix broken' })
-        : ex.cache_hit
-          ? el('span', { class: 'chip hit', text: 'cache hit' })
+        : ex.cache_read
+          ? el('span', { class: 'chip hit', text: 'cache read' })
           : el('span', { class: 'chip', text: 'no cache' });
       const btn = el('button', { class: 'turn', role: 'option', 'aria-selected': String(ex.id === state.selected) }, [
         el('div', { class: 'turn-row' }, [

@@ -94,7 +94,7 @@ func (s *Server) handleExchanges(w http.ResponseWriter, r *http.Request) {
 			"status": ex.Status, "stream": ex.Stream, "protocol": ex.Protocol,
 			"request_bytes": ex.RequestBytes, "response_bytes": ex.ResponseBytes,
 			"tokens": ex.Breakdown.TotalTokens, "cost_usd": ex.CostUSD,
-			"cache_hit": ex.CacheHit, "broken": ex.Diff.CacheBroken,
+			"cache_read": ex.CacheRead, "broken": ex.Diff.CacheBroken,
 			"break_path": ex.Diff.BreakPath, "duration_ms": ex.DurationMS,
 			"ttfb_ms": ex.TTFBMS, "redactions": ex.Redactions,
 			"composition": kindTotals(ex.Breakdown),
@@ -196,7 +196,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			payload, err := json.Marshal(map[string]any{
 				"id": ex.ID, "seq": ex.Seq, "turn": ex.Turn, "model": ex.Model,
 				"tokens": ex.Breakdown.TotalTokens, "cost_usd": ex.CostUSD,
-				"cache_hit": ex.CacheHit, "broken": ex.Diff.CacheBroken,
+				"cache_read": ex.CacheRead, "broken": ex.Diff.CacheBroken,
 				"stats": s.store.Stats(),
 			})
 			if err != nil {

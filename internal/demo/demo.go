@@ -55,10 +55,10 @@ func Seed(st *store.Store) {
 		// whole point of the demo.
 		if i >= 3 && ex.Diff.CacheBroken {
 			ex.Usage = store.Usage{InputTokens: bd.PrefixTokens, OutputTokens: 640, Reported: true}
-			ex.CacheHit = false
+			ex.CacheRead = false
 		} else {
 			ex.Usage = store.Usage{InputTokens: 12, OutputTokens: int64(480 + i*40), CacheReadTokens: bd.PrefixTokens, Reported: true}
-			ex.CacheHit = true
+			ex.CacheRead = true
 		}
 		ex.CostUSD = ex.Price.CostOfUsage(ex.Usage.InputTokens, ex.Usage.OutputTokens, ex.Usage.CacheReadTokens, ex.Usage.CacheWriteTokens)
 		ex.DurationMS = int64(2200 + i*620)

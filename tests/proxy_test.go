@@ -145,7 +145,7 @@ func TestProxyForwardsAndAnalyzes(t *testing.T) {
 	if ex.Usage.InputTokens != 11 || ex.Usage.OutputTokens != 7 || ex.Usage.CacheReadTokens != 900 {
 		t.Fatalf("usage not parsed: %+v", ex.Usage)
 	}
-	if !ex.CacheHit {
+	if !ex.CacheRead {
 		t.Fatal("expected the cache-read counter to mark a cache hit")
 	}
 	if ex.CostUSD <= 0 {
@@ -537,5 +537,65 @@ func TestProxyEstimatesUsageWhenProviderSilent(t *testing.T) {
 	}
 	if ex.CostUSD <= 0 {
 		t.Fatalf("a turn must never be priced at exactly zero when we can measure input: %v", ex.CostUSD)
+	}
+}
+
+func TestFailedTurnDoesNotResetTheConversation(t *testing.T) {
+	// A flaky upstream (429 / timeout) must not silently disable cache analysis
+	// for the rest of the session: the next turn is still compared against the
+	// last turn that could be analysed.
+	up := &fakeUpstream{chunks: []string{`{"usage":{"input_tokens":1,"output_tokens":1}}`}}
+	srv, st, _ := newTestProxy(t, up, nil)
+
+	base := `{"model":"claude-sonnet-4","system":"stable","messages":[{"role":"user","content":"one"}]}`
+	second := `{"model":"claude-sonnet-4","system":"stable","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"ok"},{"role":"user","content":"two"}]}`
+
+	resp, err := http.Post(srv.URL+"/v1/messages", "application/json", strings.NewReader(base))
+	if err != nil {
+		t.Fatalf("turn 1: %v", err)
+	}
+	resp.Body.Close()
+	waitFor(t, "turn 1", func() bool { return len(st.List(0)) == 1 })
+
+	// Break the upstream, then send turn 2.
+	up.mu.Lock()
+	up.status = http.StatusTooManyRequests
+	up.chunks = []string{`{"error":"rate limited"}`}
+	up.mu.Unlock()
+	resp, err = http.Post(srv.URL+"/v1/messages", "application/json", strings.NewReader(second))
+	if err != nil {
+		t.Fatalf("turn 2: %v", err)
+	}
+	resp.Body.Close()
+	waitFor(t, "turn 2", func() bool { return len(st.List(0)) == 2 })
+
+	// Recover upstream and send turn 3 (superset of turn 2).
+	up.mu.Lock()
+	up.status = 0
+	up.chunks = []string{`{"usage":{"input_tokens":1,"output_tokens":1}}`}
+	up.mu.Unlock()
+	third := `{"model":"claude-sonnet-4","system":"stable","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"ok"},{"role":"user","content":"two"},{"role":"assistant","content":"ok"},{"role":"user","content":"three"}]}`
+	resp, err = http.Post(srv.URL+"/v1/messages", "application/json", strings.NewReader(third))
+	if err != nil {
+		t.Fatalf("turn 3: %v", err)
+	}
+	resp.Body.Close()
+	waitFor(t, "turn 3", func() bool { return len(st.List(0)) == 3 })
+
+	items := st.List(0)
+	if items[0].Turn != 1 {
+		t.Fatalf("turn 1 should be numbered 1, got %d", items[0].Turn)
+	}
+	if items[1].Turn != 2 {
+		t.Fatalf("the failed turn should still advance the counter, got %d", items[1].Turn)
+	}
+	if items[2].Turn != 3 {
+		t.Fatalf("a failed turn must not reset the conversation: got turn %d, want 3", items[2].Turn)
+	}
+	if len(items[2].Diff.CanonicalHash) == 0 {
+		t.Fatal("the turn after a failure must still be diffed, not silently skipped")
+	}
+	if items[2].Diff.CacheBroken {
+		t.Fatalf("the recovered turn only appended messages and must read as intact: %+v", items[2].Diff)
 	}
 }

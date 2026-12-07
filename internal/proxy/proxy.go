@@ -169,21 +169,27 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ex.ConvID = strings.TrimPrefix(strings.Split(r.Header.Get("Authorization"), " ")[0], "") + path
 	}
 
+	// Keep the analysable snapshot on the exchange before forwarding, so a failed
+	// request still carries its body and can serve as the baseline for the next
+	// turn's diff.
+	ex.RequestBodyHead = head(outbound, 200_000)
+	ex.CacheSnapshot = reqForDiff
+
 	// --- prompt cache diff against the previous turn ------------------------
 	if len(reqForDiff) > 0 {
-		if prev := p.store.LastForConversation(ex.ConvID); prev != nil && prev.RequestBodyHead != "" {
+		// Compare against the newest turn that could actually be analysed; a
+		// request that failed upstream must not reset the conversation.
+		if prev := p.store.LastComparable(ex.ConvID); prev != nil {
 			ex.Turn = prev.Turn + 1
-			if len(prev.CacheSnapshot) > 0 {
-				price := analyzer.DefaultPrice(ex.Model)
-				remain, tracked := p.tracker.Remaining(prev.TTLKey, started)
-				diff := analyzer.DiffRequests(prev.CacheSnapshot, reqForDiff,
-					p.cfg.CacheTTLSeconds, price, tracked && remain <= 0)
-				if tracked {
-					diff.TTLRemainingSec = int64(remain.Seconds())
-					diff.TTLExpired = remain <= 0
-				}
-				ex.Diff = diff
+			price := analyzer.DefaultPrice(ex.Model)
+			remain, tracked := p.tracker.Remaining(prev.TTLKey, started)
+			diff := analyzer.DiffRequests(prev.CacheSnapshot, reqForDiff,
+				p.cfg.CacheTTLSeconds, price, tracked && remain <= 0)
+			if tracked {
+				diff.TTLRemainingSec = int64(remain.Seconds())
+				diff.TTLExpired = remain <= 0
 			}
+			ex.Diff = diff
 		}
 	}
 
@@ -309,13 +315,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ex.Price = analyzer.DefaultPrice(ex.Model)
 	ex.CostUSD = round6(ex.Price.CostOfUsage(
 		ex.Usage.InputTokens, ex.Usage.OutputTokens, ex.Usage.CacheReadTokens, ex.Usage.CacheWriteTokens))
-	ex.CacheHit = ex.Usage.CacheReadTokens > 0
-	// Store the redacted request, never the original: the dashboard, the trace file
-	// and the export endpoint all read from here, and they are not allowed to see
-	// a secret the upstream never received.
-	ex.RequestBodyHead = head(outbound, 200_000)
+	// A non-zero cache-read count means the provider served part of the prefix from
+	// cache. It says nothing about whether the rest of the prefix survived; that is
+	// Diff.CacheBroken, computed independently.
+	ex.CacheRead = ex.Usage.CacheReadTokens > 0
+	// The request body was already stored before forwarding (a failed request must
+	// keep its baseline), so only the response side is filled in here.
 	ex.ResponseBodyHead = head([]byte(bodyText), 120_000)
-	ex.CacheSnapshot = reqForDiff
 
 	if p.notifier != nil && ex.ConvID != "" {
 		kind := ""
