@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -392,6 +393,7 @@ func max(a, b int) int {
 // TTLTracker remembers when a conversation last wrote its prefix into the
 // provider cache, so the dashboard can warn before the 5-minute window lapses.
 type TTLTracker struct {
+	mu   sync.RWMutex
 	last map[string]time.Time
 	ttl  time.Duration
 }
@@ -406,14 +408,23 @@ func NewTTLTracker(ttl time.Duration) *TTLTracker {
 }
 
 // Observe records a cache write for key at time now.
-func (t *TTLTracker) Observe(key string, now time.Time) { t.last[key] = now }
+func (t *TTLTracker) Observe(key string, now time.Time) {
+	if key == "" {
+		return
+	}
+	t.mu.Lock()
+	t.last[key] = now
+	t.mu.Unlock()
+}
 
 // Touch refreshes a key that just read from cache.
-func (t *TTLTracker) Touch(key string, now time.Time) { t.last[key] = now }
+func (t *TTLTracker) Touch(key string, now time.Time) { t.Observe(key, now) }
 
 // Remaining reports seconds left before the prefix expires for key.
 func (t *TTLTracker) Remaining(key string, now time.Time) (time.Duration, bool) {
+	t.mu.RLock()
 	at, ok := t.last[key]
+	t.mu.RUnlock()
 	if !ok {
 		return 0, false
 	}
@@ -426,6 +437,8 @@ func (t *TTLTracker) Remaining(key string, now time.Time) (time.Duration, bool) 
 
 // Keys returns the tracked conversation keys.
 func (t *TTLTracker) Keys() []string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
 	out := make([]string, 0, len(t.last))
 	for k := range t.last {
 		out = append(out, k)

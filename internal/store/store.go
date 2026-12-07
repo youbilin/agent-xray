@@ -94,7 +94,19 @@ func New(capacity int) *Store {
 }
 
 // NextSeq reserves a monotonic sequence number.
-func (s *Store) NextSeq() int64 { return s.seq + 1 }
+func (s *Store) NextSeq() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.seq + 1
+}
+
+// Snapshot returns a copy of ex that is safe to publish. The proxy keeps mutating
+// its own exchange while a response streams; the dashboard must never read the
+// same struct, so every publish goes through a copy.
+func Snapshot(ex *Exchange) *Exchange {
+	cp := *ex
+	return &cp
+}
 
 // Add appends an exchange, assigns its sequence number, and notifies subscribers.
 func (s *Store) Add(ex *Exchange) {

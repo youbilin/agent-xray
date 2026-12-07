@@ -215,7 +215,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Publish the turn as soon as the upstream answers, so the dashboard shows it
 	// while the stream is still running; finish() replaces it with final numbers.
-	p.store.Add(ex)
+	// The store gets a copy: this struct is still being filled in below.
+	p.store.Add(store.Snapshot(ex))
 
 	copyHeaders(w.Header(), resp.Header)
 	w.Header().Del("Content-Length") // rehydration changes length
@@ -294,7 +295,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ex.CostUSD = round6(ex.Price.CostOfUsage(
 		ex.Usage.InputTokens, ex.Usage.OutputTokens, ex.Usage.CacheReadTokens, ex.Usage.CacheWriteTokens))
 	ex.CacheHit = ex.Usage.CacheReadTokens > 0
-	ex.RequestBodyHead = head(original, 200_000)
+	// Store the redacted request, never the original: the dashboard, the trace file
+	// and the export endpoint all read from here, and they are not allowed to see
+	// a secret the upstream never received.
+	ex.RequestBodyHead = head(outbound, 200_000)
 	ex.ResponseBodyHead = head([]byte(bodyText), 120_000)
 	ex.CacheSnapshot = reqForDiff
 
@@ -312,8 +316,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // finish publishes the completed exchange in place of the placeholder added when
 // the upstream answered, and appends the trace line when tracing is enabled.
 func (p *Proxy) finish(_ http.ResponseWriter, ex *store.Exchange) {
-	if !p.store.Update(ex) {
-		p.store.Add(ex)
+	published := store.Snapshot(ex)
+	if !p.store.Update(published) {
+		p.store.Add(published)
 	}
 	if p.tracers != nil {
 		p.tracers.Write(ex)
