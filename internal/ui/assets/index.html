@@ -118,6 +118,7 @@
   .turn-row { display: flex; align-items: baseline; gap: 8px; }
   .turn-no { font-family: var(--mono); font-size: 11px; color: var(--dim); min-width: 30px; }
   .turn-model { font-family: var(--mono); font-size: 11px; letter-spacing: -.01em; }
+  .turn-conv { font-family: var(--mono); font-size: 10px; color: var(--dim); opacity: .75; }
   .turn-cost { margin-left: auto; font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dim); }
   .turn-meta { display: flex; gap: 10px; margin-top: 3px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
   .chip { display: inline-flex; align-items: center; gap: 4px; }
@@ -161,6 +162,7 @@
   .verdict.intact { border-left: 3px solid var(--sage); }
   .verdict.broken { border-left: 3px solid var(--fracture); }
   .verdict.expired { border-left: 3px solid var(--amber); }
+  .verdict.first { border-left: 3px solid var(--hair-strong); }
   .verdict .delta {
     text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums;
   }
@@ -346,7 +348,16 @@
     if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
     return n + ' B';
   };
-  const fmtUSD = (n) => (n == null ? '–' : '$' + Number(n).toFixed(n >= 1 ? 2 : 4));
+  // Sub-cent amounts are the whole story here, so never round a real cost down to
+  // "$0.0000" — that reads as free and hides the thing the user came to see.
+  const fmtUSD = (n) => {
+    if (n == null) return '–';
+    const v = Number(n);
+    if (v === 0) return '$0';
+    if (v >= 1) return '$' + v.toFixed(2);
+    if (v >= 0.0001) return '$' + v.toFixed(4);
+    return '$' + v.toExponential(1).replace('e-', 'e−');
+  };
   const fmtPct = (n) => (n == null ? '–' : (n * 100).toFixed(1) + '%');
   const fmtMS = (n) => (n == null ? '–' : n >= 1000 ? (n / 1000).toFixed(1) + 's' : n + 'ms');
 
@@ -435,6 +446,12 @@
       rail.appendChild(el('div', { class: 'railhead', text: 'no traffic yet' }));
       return;
     }
+    // Two agents (or a reloaded demo) can produce two conversations whose turn
+    // numbers both start at #1; label them so the rail cannot be misread.
+    const convs = new Set(state.list.map((e) => e.conv_id).filter(Boolean));
+    const multiConv = convs.size > 1;
+    const tagOf = (id) => (multiConv && id ? id.slice(0, 6) : '');
+
     for (const ex of state.list.slice().reverse()) {
       const total = ex.tokens || 1;
       const bar = el('div', { class: 'minibar' });
@@ -458,6 +475,7 @@
         el('div', { class: 'turn-row' }, [
           el('span', { class: 'turn-no', text: '#' + ex.turn }),
           el('span', { class: 'turn-model', text: ex.model || 'unknown' }),
+          multiConv ? el('span', { class: 'turn-conv', text: tagOf(ex.conv_id) }) : null,
           el('span', { class: 'turn-cost', text: fmtUSD(ex.cost_usd) })
         ]),
         el('div', { class: 'turn-meta' }, [
@@ -475,21 +493,46 @@
   // ---------- detail ----------
   function verdictBlock(ex, ttl) {
     const d = ex.diff || {};
+    // No previous turn was found for this conversation, so there is nothing to
+    // compare against. Saying "prefix intact" here would claim a cache reuse that
+    // never happened.
+    const comparable = (d.previous_prefix_bytes || 0) > 0;
     let cls = 'intact', headline = 'Prefix intact — this turn reused the previous cache', label = 'prompt cache';
-    if (d.cache_broken) { cls = 'broken'; headline = 'Prefix fractured — everything after the break is billed as fresh input'; }
-    else if (d.ttl_expired) { cls = 'expired'; headline = 'Prefix intact, but the 5-minute window lapsed before this turn'; }
+    if (!comparable) {
+      cls = 'first';
+      headline = 'First turn of this conversation — no earlier prefix to compare against';
+    } else if (d.cache_broken) {
+      cls = 'broken';
+      headline = 'Prefix fractured — everything after the break is billed as fresh input';
+    } else if (d.ttl_expired) {
+      cls = 'expired';
+      headline = 'Prefix intact, but the 5-minute window lapsed before this turn';
+    }
 
-    const delta = d.cache_broken || d.ttl_expired ? (d.estimated_delta_usd || 0) : 0;
+    const delta = (d.cache_broken || d.ttl_expired) ? (d.estimated_delta_usd || 0) : 0;
     const deltaEl = el('div', { class: 'delta' }, [
-      el('strong', { class: delta > 0 ? 'hot' : '', text: delta > 0 ? fmtUSD(delta) : '$0.0000' }),
-      el('span', { text: delta > 0 ? 'avoidable on this turn' : 'no avoidable spend' })
+      el('strong', { class: delta > 0 ? 'hot' : '', text: delta > 0 ? fmtUSD(delta) : '$0' }),
+      el('span', {
+        text: !comparable ? 'nothing to avoid yet'
+          : delta > 0 ? 'avoidable on this turn'
+            : 'no avoidable spend'
+      })
     ]);
 
     const wrap = el('div', { class: 'verdict ' + cls }, [
       el('div', {}, [el('div', { class: 'label', text: label }), el('div', { class: 'headline', text: headline })]),
       deltaEl
     ]);
-    if (d.cache_broken) {
+    if (!comparable) {
+      // Still worth showing what the next turn will cost to rebuild.
+      if (ttl && ttl.rebuild_usd) {
+        wrap.appendChild(el('div', { class: 'pathline' }, [
+          document.createTextNode('this prefix is '),
+          el('code', { text: fmtTok(ex.breakdown ? ex.breakdown.prefix_tokens : 0) + ' tokens' }),
+          document.createTextNode(`; rebuilding it later would cost ${fmtUSD(ttl.rebuild_usd)}`)
+        ]));
+      }
+    } else if (d.cache_broken) {
       wrap.appendChild(el('div', { class: 'pathline' }, [
         document.createTextNode('first divergence at byte '),
         el('code', { text: fmtInt(d.break_offset) }),
@@ -586,15 +629,22 @@
     return wrap;
   }
 
+  function usageCaption(u) {
+    if (!u) return 'no usage data for this turn';
+    if (u.reported) return 'reported by the upstream';
+    if (u.estimated) return 'not reported by the upstream — input estimated from the analysed request, output unknown';
+    return 'no usage data for this turn';
+  }
+
   function usageBlock(ex) {
     const u = ex.usage || {};
     const p = ex.price || {};
     return el('div', { class: 'usage' }, [
-      el('div', {}, [el('span', { text: 'input' }), el('strong', { text: fmtInt(u.input_tokens) })]),
+      el('div', {}, [el('span', { text: u.estimated ? 'input (est.)' : 'input' }), el('strong', { text: fmtInt(u.input_tokens) })]),
       el('div', {}, [el('span', { text: 'cache read' }), el('strong', { text: fmtInt(u.cache_read_tokens) })]),
       el('div', {}, [el('span', { text: 'cache write' }), el('strong', { text: fmtInt(u.cache_write_tokens) })]),
       el('div', {}, [el('span', { text: 'output' }), el('strong', { text: fmtInt(u.output_tokens) })]),
-      el('div', {}, [el('span', { text: 'cost' }), el('strong', { text: fmtUSD(ex.cost_usd) })]),
+      el('div', {}, [el('span', { text: u.estimated ? 'cost (est.)' : 'cost' }), el('strong', { text: fmtUSD(ex.cost_usd) })]),
       el('div', {}, [el('span', { text: 'priced as' }), el('strong', { text: p.matched || p.model || '–' })])
     ]);
   }
@@ -722,7 +772,7 @@
     const us = el('section', { class: 'block' });
     us.appendChild(el('div', { class: 'blockhead' }, [
       el('h2', { text: 'provider usage' }),
-      el('p', { text: exd.usage && exd.usage.reported ? 'reported by the upstream' : 'not reported — costs are estimated from the request' })
+      el('p', { text: usageCaption(exd.usage) })
     ]));
     us.appendChild(usageBlock(exd));
     host.appendChild(us);

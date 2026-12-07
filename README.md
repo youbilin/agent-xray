@@ -67,8 +67,10 @@ expired cache window on turn 13 lapsed (5m12s idle) — the next request rebuild
 ```
 
 **Provider usage, honestly labelled.** Cache read/write/input/output counters are parsed out of the SSE
-stream when the provider reports them; when it does not, the panel says so and shows an estimate from
-the request instead of pretending.
+stream when the provider reports them. When it does not, the panel does not show a comforting
+`$0.0000`: it prices the input it can actually measure from the request, marks every affected number
+`(est.)` — in the panel, in traces and in exported reports — and says plainly that output tokens are
+unknown.
 
 ## Install
 

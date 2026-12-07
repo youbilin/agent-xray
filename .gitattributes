@@ -1,0 +1,5 @@
+# normalize line endings for embedded assets and Go sources
+* text=auto eol=lf
+
+*.png binary
+*.ico binary

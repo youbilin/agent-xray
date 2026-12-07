@@ -144,10 +144,10 @@ padding:12px;border-radius:4px;max-height:320px;overflow:auto}
 		if ex.Diff.CacheBroken {
 			breakCell = fmt.Sprintf(`<span class="hot">%s @%d</span>`, html.EscapeString(ex.Diff.BreakPath), ex.Diff.BreakOffset)
 		}
-		fmt.Fprintf(&b, `<tr><td>%d</td><td><code>%s</code></td><td>%d</td><td>%d</td><td>%d</td><td>%d</td><td>$%.5f</td><td>%s</td></tr>`,
+		fmt.Fprintf(&b, `<tr><td>%d</td><td><code>%s</code></td><td>%d</td><td>%s</td><td>%d</td><td>%d</td><td>$%.5f</td><td>%s</td></tr>`,
 			ex.Turn, html.EscapeString(ex.Model), ex.Status,
-			ex.Usage.InputTokens, ex.Usage.OutputTokens, ex.Usage.CacheReadTokens,
-			ex.CostUSD, breakCell)
+			numOrTrace(ex.Usage.InputTokens, ex.Usage.Estimated), ex.Usage.OutputTokens,
+			ex.Usage.CacheReadTokens, ex.CostUSD, breakCell)
 	}
 	b.WriteString(`</table>`)
 
@@ -181,6 +181,15 @@ func (w *Writer) WriteHTMLReport(exchanges []*store.Exchange) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// numOrTrace renders an estimated number with a marker so a shared report never
+// passes an estimate off as a provider-reported figure.
+func numOrTrace(v int64, estimated bool) string {
+	if estimated {
+		return fmt.Sprintf("%d (est.)", v)
+	}
+	return fmt.Sprintf("%d", v)
 }
 
 func hotIf(b bool) string {

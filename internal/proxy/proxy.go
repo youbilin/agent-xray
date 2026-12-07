@@ -297,6 +297,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ex.Usage = store.ParseUsageFromJSON(tapped.Bytes())
 	}
+	if !ex.Usage.Reported {
+		// The provider did not tell us how it billed this turn. Rather than showing
+		// a reassuring $0.0000, price the input we can actually measure (the analysed
+		// request) and flag it as an estimate.
+		ex.Usage = store.Usage{
+			InputTokens: ex.Breakdown.TotalTokens,
+			Estimated:   true,
+		}
+	}
 	ex.Price = analyzer.DefaultPrice(ex.Model)
 	ex.CostUSD = round6(ex.Price.CostOfUsage(
 		ex.Usage.InputTokens, ex.Usage.OutputTokens, ex.Usage.CacheReadTokens, ex.Usage.CacheWriteTokens))

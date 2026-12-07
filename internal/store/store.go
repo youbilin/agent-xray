@@ -15,7 +15,12 @@ type Usage struct {
 	CacheReadTokens  int64 `json:"cache_read_tokens"`
 	CacheWriteTokens int64 `json:"cache_write_tokens"`
 	ReasoningTokens  int64 `json:"reasoning_tokens"`
-	Reported         bool  `json:"reported"`
+	// Reported is true when the provider sent a usage block.
+	Reported bool `json:"reported"`
+	// Estimated is true when Reported is false and the numbers were derived from
+	// the request we analysed. The UI labels the difference; the two are never
+	// mixed silently.
+	Estimated bool `json:"estimated"`
 }
 
 // Exchange is one request/response pair as the dashboard sees it.

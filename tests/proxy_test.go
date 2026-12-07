@@ -509,3 +509,33 @@ func TestJSONHelperSanity(t *testing.T) {
 		t.Fatal("sanity check failed")
 	}
 }
+
+func TestProxyEstimatesUsageWhenProviderSilent(t *testing.T) {
+	up := &fakeUpstream{chunks: []string{`{"id":"msg_1","content":[]}`}} // no usage block
+	srv, st, _ := newTestProxy(t, up, nil)
+
+	body := `{"model":"claude-sonnet-4","system":"` + strings.Repeat("s", 400) + `","messages":[{"role":"user","content":"hi"}]}`
+	resp, err := http.Post(srv.URL+"/v1/messages", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+
+	waitFor(t, "the estimated exchange", func() bool {
+		items := st.List(0)
+		return len(items) == 1 && items[0].CostUSD > 0
+	})
+	ex := st.List(0)[0]
+	if ex.Usage.Reported {
+		t.Fatal("this upstream sent no usage block, so Reported must be false")
+	}
+	if !ex.Usage.Estimated {
+		t.Fatal("expected the usage to be flagged as estimated")
+	}
+	if ex.Usage.InputTokens == 0 {
+		t.Fatal("expected an estimated input token count, got zero")
+	}
+	if ex.CostUSD <= 0 {
+		t.Fatalf("a turn must never be priced at exactly zero when we can measure input: %v", ex.CostUSD)
+	}
+}
