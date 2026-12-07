@@ -1,8 +1,11 @@
-# build artefacts
-agentxray
-agentxray.exe
-bin/
-dist/
+# build artefacts — anchored to the repo root, otherwise they also swallow
+# source directories with the same name (cmd/agentxray/)
+/agentxray
+/agentxray.exe
+/bin/
+/dist/
+*.exe~
+*.exe
 
 # local configuration and env files
 .env
@@ -22,6 +25,3 @@ report-*.html
 # tooling scratch space
 .playwright-cli/
 .shots/
-
-# windows build leftovers
-*.exe~
