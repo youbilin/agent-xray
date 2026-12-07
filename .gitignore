@@ -1,0 +1,7 @@
+agentxray
+agentxray.exe
+bin/
+.env
+*.log
+coverage.out
+.DS_Store

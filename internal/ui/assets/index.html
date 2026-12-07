@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>agent-xray — prompt cache plate reader</title>
+<style>
+  :root {
+    color-scheme: light;
+    --plate: #f2f0ea;
+    --panel: #fbfaf6;
+    --ink: #171a1f;
+    --dim: #67707c;
+    --hair: #d9d5ca;
+    --hair-strong: #b9b3a4;
+    --teal: #2f7f93;
+    --indigo: #4b5ea8;
+    --gray: #8a8f98;
+    --amber: #b26a00;
+    --sage: #4f7a52;
+    --fracture: #b23a2e;
+    --shadow: 0 1px 0 rgba(23, 26, 31, .04), 0 8px 24px -18px rgba(23, 26, 31, .35);
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: ui-sans-serif, -apple-system, "Segoe UI Variable Display", "Segoe UI", Inter, system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --plate: #0e1114;
+      --panel: #14181d;
+      --ink: #e6e3db;
+      --dim: #8b939e;
+      --hair: #262b31;
+      --hair-strong: #3a414a;
+      --teal: #6fd3e8;
+      --indigo: #8fa0e8;
+      --gray: #9aa1ab;
+      --amber: #e9a94a;
+      --sage: #8fbd93;
+      --fracture: #ff7566;
+      --shadow: 0 1px 0 rgba(0, 0, 0, .3), 0 12px 32px -20px rgba(0, 0, 0, .8);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--plate);
+    color: var(--ink);
+    font: 13px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  button { font: inherit; color: inherit; }
+
+  /* ---------- header ---------- */
+  .topbar {
+    display: flex; align-items: center; gap: 20px;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--hair);
+    background: var(--panel);
+    position: sticky; top: 0; z-index: 20;
+  }
+  .wordmark {
+    font-family: var(--mono);
+    font-size: 15px; font-weight: 600; letter-spacing: -.04em;
+    display: flex; align-items: baseline; gap: 7px;
+  }
+  .wordmark i {
+    font-style: normal; color: var(--teal); font-weight: 400;
+  }
+  .live {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-family: var(--mono); font-size: 11px; color: var(--dim);
+    padding: 3px 9px 3px 7px; border: 1px solid var(--hair); border-radius: 999px;
+  }
+  .live b { width: 6px; height: 6px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sage) 22%, transparent); }
+  .live.off b { background: var(--fracture); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fracture) 22%, transparent); }
+  .spacer { flex: 1; }
+  .topstats { display: flex; gap: 22px; align-items: center; }
+  .topstat { text-align: right; }
+  .topstat span { display: block; font-family: var(--mono); font-size: 10px; color: var(--dim); letter-spacing: .04em; }
+  .topstat strong { font-family: var(--mono); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  .topstat strong.hot { color: var(--amber); }
+  .ghost {
+    border: 1px solid var(--hair); background: transparent; border-radius: 5px;
+    padding: 5px 11px; font-family: var(--mono); font-size: 11px; cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .ghost:hover { border-color: var(--hair-strong); background: color-mix(in srgb, var(--ink) 4%, transparent); }
+  .ghost:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+  /* ---------- layout ---------- */
+  .shell {
+    display: grid;
+    grid-template-columns: minmax(300px, 27%) 1fr;
+    height: calc(100vh - 57px);
+  }
+  .rail {
+    border-right: 1px solid var(--hair);
+    overflow-y: auto;
+    padding: 14px 0 40px;
+  }
+  .railhead {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 18px 10px;
+    font-family: var(--mono); font-size: 10px; color: var(--dim);
+  }
+  .turn {
+    display: block; width: 100%; text-align: left;
+    background: transparent; border: 0; border-left: 2px solid transparent;
+    padding: 9px 18px 11px; cursor: pointer;
+    transition: background .12s, border-color .12s;
+  }
+  .turn:hover { background: color-mix(in srgb, var(--ink) 3.5%, transparent); }
+  .turn[aria-selected="true"] { background: color-mix(in srgb, var(--teal) 8%, transparent); border-left-color: var(--teal); }
+  .turn:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
+  .turn-row { display: flex; align-items: baseline; gap: 8px; }
+  .turn-no { font-family: var(--mono); font-size: 11px; color: var(--dim); min-width: 30px; }
+  .turn-model { font-family: var(--mono); font-size: 11px; letter-spacing: -.01em; }
+  .turn-cost { margin-left: auto; font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dim); }
+  .turn-meta { display: flex; gap: 10px; margin-top: 3px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .chip { display: inline-flex; align-items: center; gap: 4px; }
+  .chip.hit { color: var(--sage); }
+  .chip.miss { color: var(--fracture); }
+  .minibar { display: flex; height: 3px; margin-top: 7px; border-radius: 2px; overflow: hidden; background: var(--hair); }
+  .minibar i { display: block; height: 100%; }
+
+  .detail { overflow-y: auto; padding: 22px 28px 80px; }
+  .empty {
+    height: 100%; display: grid; place-content: center; gap: 10px; text-align: center;
+    color: var(--dim); font-family: var(--mono); font-size: 12px; line-height: 1.9;
+  }
+  .empty b { font-family: var(--sans); font-size: 17px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; }
+  .empty code { background: color-mix(in srgb, var(--ink) 6%, transparent); padding: 2px 6px; border-radius: 4px; }
+
+  /* ---------- detail blocks ---------- */
+  .turnhead { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  .turnhead h1 {
+    margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em;
+  }
+  .turnhead h1 small { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--dim); margin-left: 8px; letter-spacing: 0; }
+  .facts { display: flex; gap: 18px; flex-wrap: wrap; margin: 12px 0 20px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .facts b { color: var(--ink); font-weight: 500; }
+
+  section.block { margin-top: 26px; }
+  .blockhead { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .blockhead h2 {
+    margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: .01em;
+  }
+  .blockhead p { margin: 0; font-size: 11.5px; color: var(--dim); }
+
+  /* verdict */
+  .verdict {
+    border: 1px solid var(--hair); border-radius: 7px; background: var(--panel);
+    padding: 16px 18px; box-shadow: var(--shadow);
+    display: grid; grid-template-columns: 1fr auto; gap: 4px 24px; align-items: start;
+  }
+  .verdict .label { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .verdict .headline { font-size: 15px; font-weight: 600; letter-spacing: -.01em; margin-top: 2px; }
+  .verdict.intact { border-left: 3px solid var(--sage); }
+  .verdict.broken { border-left: 3px solid var(--fracture); }
+  .verdict.expired { border-left: 3px solid var(--amber); }
+  .verdict .delta {
+    text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums;
+  }
+  .verdict .delta strong { display: block; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+  .verdict .delta span { font-size: 10.5px; color: var(--dim); }
+  .pathline { grid-column: 1 / -1; font-family: var(--mono); font-size: 11.5px; color: var(--dim); margin-top: 6px; }
+  .pathline code { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); padding: 1px 5px; border-radius: 3px; }
+
+  /* byte spine */
+  .spine { margin-top: 14px; }
+  .spine-ruler { position: relative; height: 26px; border-radius: 4px; overflow: hidden; background: var(--hair); }
+  .spine-kept { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--sage) 45%, transparent); }
+  .spine-cut { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--fracture); }
+  .spine-cut::after {
+    content: ""; position: absolute; left: -3px; top: -2px; width: 8px; height: 8px;
+    background: var(--fracture); transform: rotate(45deg);
+  }
+  .spine-legend { display: flex; justify-content: space-between; margin-top: 6px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .spine-note { margin-top: 10px; display: grid; gap: 6px; }
+  .spine-note div { font-family: var(--mono); font-size: 11px; color: var(--dim); display: flex; gap: 8px; }
+  .spine-note em { font-style: normal; color: var(--ink); }
+  .spine-note .swatch { width: 8px; height: 8px; border-radius: 2px; margin-top: 5px; flex: none; }
+
+  /* treemap + table */
+  .treemap-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 38%); gap: 20px; align-items: start; }
+  svg.treemap { width: 100%; height: 240px; display: block; border-radius: 6px; overflow: hidden; }
+  svg.treemap rect { stroke: var(--panel); stroke-width: 1.5; }
+  svg.treemap text { font-family: var(--mono); fill: #fff; pointer-events: none; }
+  .segs { border-top: 1px solid var(--hair); }
+  .seg {
+    display: grid; grid-template-columns: 8px 1fr auto auto;
+    gap: 10px; align-items: center; padding: 5px 2px;
+    border-bottom: 1px solid color-mix(in srgb, var(--hair) 60%, transparent);
+    font-family: var(--mono); font-size: 11px;
+  }
+  .seg .dot { width: 8px; height: 8px; border-radius: 2px; }
+  .seg .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+  .seg .num { font-variant-numeric: tabular-nums; }
+  .seg .pct { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 42px; text-align: right; }
+  .seg .bar { grid-column: 1 / -1; height: 2px; background: var(--hair); border-radius: 1px; }
+  .seg .bar i { display: block; height: 100%; border-radius: 1px; }
+
+  /* usage grid */
+  .usage { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 1px; background: var(--hair); border: 1px solid var(--hair); border-radius: 6px; overflow: hidden; }
+  .usage div { background: var(--panel); padding: 11px 14px; }
+  .usage span { display: block; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .usage strong { font-family: var(--mono); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+
+  /* body viewer */
+  .bodybox { border: 1px solid var(--hair); border-radius: 6px; background: var(--panel); overflow: hidden; }
+  .bodybox header {
+    display: flex; align-items: center; gap: 10px; padding: 7px 12px;
+    border-bottom: 1px solid var(--hair); font-family: var(--mono); font-size: 10.5px; color: var(--dim);
+  }
+  .bodybox pre {
+    margin: 0; padding: 12px 14px; max-height: 320px; overflow: auto;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word;
+  }
+  .bodybox pre mark { background: color-mix(in srgb, var(--fracture) 26%, transparent); color: inherit; border-radius: 2px; }
+  .bodybox pre mark.ok { background: color-mix(in srgb, var(--sage) 22%, transparent); }
+
+  .suspects { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+  .suspects li {
+    display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: baseline;
+    font-family: var(--mono); font-size: 11px; padding: 7px 10px;
+    border: 1px dashed var(--hair-strong); border-radius: 5px; color: var(--dim);
+  }
+  .suspects b { color: var(--amber); font-weight: 500; }
+  .suspects code { color: var(--ink); word-break: break-all; }
+
+  .footer-note {
+    margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--hair);
+    font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; gap: 16px; flex-wrap: wrap;
+  }
+  .footer-note a { text-decoration: none; border-bottom: 1px solid var(--hair-strong); }
+  .footer-note a:hover { border-color: var(--teal); color: var(--teal); }
+
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; height: auto; }
+    .rail { border-right: 0; border-bottom: 1px solid var(--hair); max-height: 34vh; }
+    .detail { padding: 18px 16px 60px; }
+    .treemap-wrap { grid-template-columns: 1fr; }
+    .topstats .topstat:nth-child(n+3) { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="wordmark">agent<i>·</i>xray</div>
+  <span class="live off" id="live"><b></b><span id="livetext">connecting</span></span>
+  <div class="spacer"></div>
+  <div class="topstats">
+    <div class="topstat"><span>requests</span><strong id="st-req">0</strong></div>
+    <div class="topstat"><span>cache breaks</span><strong id="st-breaks">0</strong></div>
+    <div class="topstat"><span>avoidable</span><strong class="hot" id="st-waste">$0.0000</strong></div>
+  </div>
+  <button class="ghost" id="btn-export" title="Download the retained session as a self-contained HTML report">export</button>
+  <button class="ghost" id="btn-clear" title="Empty the in-memory buffer">clear</button>
+</div>
+
+<div class="shell">
+  <nav class="rail" aria-label="turns">
+    <div class="railhead"><span>turns</span><span id="railcount">0</span></div>
+    <div id="turns"></div>
+  </nav>
+  <main class="detail" id="detail">
+    <div class="empty">
+      <b>Waiting for the first request.</b>
+      <div>point an agent at the proxy and it appears here</div>
+      <div><code>ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude</code></div>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const CAT = {
+    system:        { color: 'var(--teal)',   hex: '#2f7f93', label: 'system prompt' },
+    tool_schema:   { color: 'var(--indigo)', hex: '#4b5ea8', label: 'tool schema' },
+    history:       { color: 'var(--gray)',   hex: '#8a8f98', label: 'history' },
+    tool_result:   { color: 'var(--amber)',  hex: '#b26a00', label: 'tool result' },
+    thinking:      { color: 'var(--sage)',   hex: '#4f7a52', label: 'thinking' },
+    image:         { color: '#7a6ba8',       hex: '#7a6ba8', label: 'image' },
+    input:         { color: 'var(--gray)',   hex: '#8a8f98', label: 'input' }
+  };
+
+  const state = { list: [], selected: null, detail: null, stats: null };
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const el = (tag, attrs = {}, children = []) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k === 'html') n.innerHTML = v;
+      else n.setAttribute(k, v);
+    }
+    for (const c of [].concat(children)) if (c) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    return n;
+  };
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const fmtInt = (n) => (n == null ? '–' : Number(n).toLocaleString('en-US'));
+  const fmtTok = (n) => {
+    if (n == null) return '–';
+    if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M';
+    if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 1 : 2) + 'k';
+    return String(n);
+  };
+  const fmtBytes = (n) => {
+    if (n == null) return '–';
+    if (n >= 1048576) return (n / 1048576).toFixed(2) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  };
+  const fmtUSD = (n) => (n == null ? '–' : '$' + Number(n).toFixed(n >= 1 ? 2 : 4));
+  const fmtPct = (n) => (n == null ? '–' : (n * 100).toFixed(1) + '%');
+  const fmtMS = (n) => (n == null ? '–' : n >= 1000 ? (n / 1000).toFixed(1) + 's' : n + 'ms');
+
+  // ---------- squarified treemap ----------
+  function squarify(items, x, y, w, h) {
+    const out = [];
+    const total = items.reduce((s, i) => s + i.value, 0);
+    if (!total || w <= 0 || h <= 0) return out;
+    const scale = (w * h) / total;
+    const queue = items.slice().sort((a, b) => b.value - a.value).map((i) => ({ ...i, area: i.value * scale }));
+    let rx = x, ry = y, rw = w, rh = h;
+    while (queue.length) {
+      const short = Math.min(rw, rh);
+      let row = [queue[0]];
+      let i = 1;
+      const worst = (r) => {
+        const sum = r.reduce((s, q) => s + q.area, 0);
+        const mx = Math.max(...r.map((q) => q.area));
+        const mn = Math.min(...r.map((q) => q.area));
+        return Math.max((short * short * mx) / (sum * sum), (sum * sum) / (short * short * mn));
+      };
+      while (i < queue.length && worst([...row, queue[i]]) <= worst(row)) { row.push(queue[i]); i++; }
+      const sum = row.reduce((s, q) => s + q.area, 0);
+      if (rw >= rh) {
+        const cw = sum / rh;
+        let cy = ry;
+        for (const q of row) { const chh = q.area / cw; out.push({ ...q, x: rx, y: cy, w: cw, h: chh }); cy += chh; }
+        rx += cw; rw -= cw;
+      } else {
+        const chh = sum / rw;
+        let cx = rx;
+        for (const q of row) { const cw = q.area / chh; out.push({ ...q, x: cx, y: ry, w: cw, h: chh }); cx += cw; }
+        ry += chh; rh -= chh;
+      }
+      queue.splice(0, row.length);
+    }
+    return out;
+  }
+
+  function renderTreemap(segments) {
+    const W = 600, H = 240;
+    const items = segments.filter((s) => s.tokens > 0).map((s) => ({
+      value: s.tokens, name: s.name, kind: s.kind, share: s.share, bytes: s.bytes
+    }));
+    const rects = squarify(items, 0, 0, W, H);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'treemap');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    for (const r of rects) {
+      const color = (CAT[r.kind] || CAT.history).hex;
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('x', r.x); rect.setAttribute('y', r.y);
+      rect.setAttribute('width', Math.max(0, r.w)); rect.setAttribute('height', Math.max(0, r.h));
+      rect.setAttribute('fill', color);
+      rect.setAttribute('fill-opacity', '0.92');
+      const t = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      t.textContent = `${r.name} — ${fmtTok(r.value)} tokens (${fmtPct(r.share)})`;
+      rect.appendChild(t);
+      svg.appendChild(rect);
+      if (r.w > 54 && r.h > 26) {
+        const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        label.setAttribute('x', r.x + 6); label.setAttribute('y', r.y + 14);
+        label.setAttribute('font-size', '9.5');
+        label.textContent = r.name.length > Math.floor(r.w / 5.6) ? r.name.slice(0, Math.max(3, Math.floor(r.w / 5.6) - 1)) + '…' : r.name;
+        svg.appendChild(label);
+        if (r.h > 40) {
+          const sub = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          sub.setAttribute('x', r.x + 6); sub.setAttribute('y', r.y + 26);
+          sub.setAttribute('font-size', '9');
+          sub.setAttribute('fill-opacity', '0.72');
+          sub.textContent = fmtTok(r.value) + ' tok';
+          svg.appendChild(sub);
+        }
+      }
+    }
+    return svg;
+  }
+
+  // ---------- rail ----------
+  function renderRail() {
+    const rail = $('#turns');
+    rail.textContent = '';
+    $('#railcount').textContent = state.list.length;
+    if (!state.list.length) {
+      rail.appendChild(el('div', { class: 'railhead', text: 'no traffic yet' }));
+      return;
+    }
+    for (const ex of state.list.slice().reverse()) {
+      const total = ex.tokens || 1;
+      const bar = el('div', { class: 'minibar' });
+      // Proportional strip of the last known composition (approximate by kind totals).
+      const parts = ex.composition || null;
+      if (parts) {
+        for (const p of parts) {
+          if (!p.tokens) continue;
+          const i = el('i', {});
+          i.style.width = (p.tokens / total * 100).toFixed(2) + '%';
+          i.style.background = (CAT[p.kind] || CAT.history).hex;
+          bar.appendChild(i);
+        }
+      }
+      const chip = ex.broken
+        ? el('span', { class: 'chip miss', text: 'prefix broken' })
+        : ex.cache_hit
+          ? el('span', { class: 'chip hit', text: 'cache hit' })
+          : el('span', { class: 'chip', text: 'no cache' });
+      const btn = el('button', { class: 'turn', role: 'option', 'aria-selected': String(ex.id === state.selected) }, [
+        el('div', { class: 'turn-row' }, [
+          el('span', { class: 'turn-no', text: '#' + ex.turn }),
+          el('span', { class: 'turn-model', text: ex.model || 'unknown' }),
+          el('span', { class: 'turn-cost', text: fmtUSD(ex.cost_usd) })
+        ]),
+        el('div', { class: 'turn-meta' }, [
+          chip,
+          el('span', { text: fmtTok(ex.tokens) + ' tok' }),
+          el('span', { text: (ex.duration_ms || 0) + 'ms' })
+        ]),
+        bar
+      ]);
+      btn.addEventListener('click', () => select(ex.id));
+      rail.appendChild(btn);
+    }
+  }
+
+  // ---------- detail ----------
+  function verdictBlock(ex, ttl) {
+    const d = ex.diff || {};
+    let cls = 'intact', headline = 'Prefix intact — this turn reused the previous cache', label = 'prompt cache';
+    if (d.cache_broken) { cls = 'broken'; headline = 'Prefix fractured — everything after the break is billed as fresh input'; }
+    else if (d.ttl_expired) { cls = 'expired'; headline = 'Prefix intact, but the 5-minute window lapsed before this turn'; }
+
+    const delta = d.cache_broken || d.ttl_expired ? (d.estimated_delta_usd || 0) : 0;
+    const deltaEl = el('div', { class: 'delta' }, [
+      el('strong', { class: delta > 0 ? 'hot' : '', text: delta > 0 ? fmtUSD(delta) : '$0.0000' }),
+      el('span', { text: delta > 0 ? 'avoidable on this turn' : 'no avoidable spend' })
+    ]);
+
+    const wrap = el('div', { class: 'verdict ' + cls }, [
+      el('div', {}, [el('div', { class: 'label', text: label }), el('div', { class: 'headline', text: headline })]),
+      deltaEl
+    ]);
+    if (d.cache_broken) {
+      wrap.appendChild(el('div', { class: 'pathline' }, [
+        document.createTextNode('first divergence at byte '),
+        el('code', { text: fmtInt(d.break_offset) }),
+        document.createTextNode(' inside '),
+        el('code', { text: d.break_path || '(unknown field)' }),
+        document.createTextNode(d.cost_multiple ? ` → rebuilding costs ${d.cost_multiple}× a cache read` : '')
+      ]));
+    } else if (d.ttl_remaining_sec != null && d.ttl_remaining_sec > 0) {
+      wrap.appendChild(el('div', { class: 'pathline' }, [
+        document.createTextNode('cache window has '),
+        el('code', { text: d.ttl_remaining_sec + 's' }),
+        document.createTextNode(' left at capture time')
+      ]));
+    }
+    return wrap;
+  }
+
+  function spineBlock(ex) {
+    const d = ex.diff || {};
+    const prev = d.previous_prefix_bytes || 0;
+    if (!prev) return null;
+    const keep = Math.min(d.prefix_match_bytes || 0, prev);
+    const pct = (keep / prev) * 100;
+    const wrap = el('div', { class: 'spine' });
+    const ruler = el('div', { class: 'spine-ruler' });
+    const kept = el('div', { class: 'spine-kept' });
+    kept.style.width = pct.toFixed(3) + '%';
+    ruler.appendChild(kept);
+    if (d.cache_broken) {
+      const cut = el('div', { class: 'spine-cut' });
+      cut.style.left = pct.toFixed(3) + '%';
+      ruler.appendChild(cut);
+    }
+    wrap.appendChild(ruler);
+    wrap.appendChild(el('div', { class: 'spine-legend' }, [
+      el('span', { text: '0' }),
+      el('span', { text: fmtBytes(prev) + ' previous prefix' })
+    ]));
+    const note = el('div', { class: 'spine-note' }, [
+      el('div', {}, [
+        el('span', { class: 'swatch' }),
+        el('em', { text: fmtBytes(keep) + ' kept' }),
+        document.createTextNode('paid at cache-read rate')
+      ])
+    ]);
+    if (d.cache_broken) {
+      note.appendChild(el('div', {}, [
+        el('span', { class: 'swatch', style: 'background: var(--fracture)' }),
+        el('em', { text: fmtBytes(Math.max(0, prev - keep)) + ' rebuilt' }),
+        document.createTextNode('paid at cache-write rate')
+      ]));
+    }
+    wrap.appendChild(note);
+    return wrap;
+  }
+
+  function usageBlock(ex) {
+    const u = ex.usage || {};
+    const p = ex.price || {};
+    return el('div', { class: 'usage' }, [
+      el('div', {}, [el('span', { text: 'input' }), el('strong', { text: fmtInt(u.input_tokens) })]),
+      el('div', {}, [el('span', { text: 'cache read' }), el('strong', { text: fmtInt(u.cache_read_tokens) })]),
+      el('div', {}, [el('span', { text: 'cache write' }), el('strong', { text: fmtInt(u.cache_write_tokens) })]),
+      el('div', {}, [el('span', { text: 'output' }), el('strong', { text: fmtInt(u.output_tokens) })]),
+      el('div', {}, [el('span', { text: 'cost' }), el('strong', { text: fmtUSD(ex.cost_usd) })]),
+      el('div', {}, [el('span', { text: 'priced as' }), el('strong', { text: p.matched || p.model || '–' })])
+    ]);
+  }
+
+  function bodyBlock(label, text, breakAt) {
+    const pre = document.createElement('pre');
+    if (breakAt != null && breakAt >= 0 && breakAt < text.length) {
+      const before = text.slice(Math.max(0, breakAt - 240), breakAt);
+      const after = text.slice(breakAt, breakAt + 240);
+      pre.innerHTML = esc(before) + '<mark>' + esc(text[breakAt] || '') + '</mark>' + esc(after);
+    } else {
+      pre.textContent = text.slice(0, 4000) + (text.length > 4000 ? '\n… (truncated in view)' : '');
+    }
+    return el('div', { class: 'bodybox' }, [
+      el('header', {}, [el('span', { text: label }), el('span', { class: 'spacer' }), el('span', { text: fmtBytes(text.length) })]),
+      pre
+    ]);
+  }
+
+  function renderDetail() {
+    const host = $('#detail');
+    host.textContent = '';
+    const ex = state.detail;
+    if (!ex) {
+      host.appendChild(el('div', { class: 'empty' }, [
+        el('b', { text: state.list.length ? 'Pick a turn on the left.' : 'Waiting for the first request.' }),
+        el('div', { text: state.list.length ? 'each turn shows composition, cache verdict and exact breaking byte' : 'point an agent at the proxy and it appears here' }),
+        el('div', { html: '<code>ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude</code>' })
+      ]));
+      return;
+    }
+    const exd = ex.exchange;
+    const bd = exd.breakdown || {};
+
+    const head = el('div', { class: 'turnhead' }, [
+      el('h1', {}, [document.createTextNode('Turn ' + exd.turn), el('small', { text: (exd.model || 'unknown model') })]),
+    ]);
+    host.appendChild(head);
+
+    host.appendChild(el('div', { class: 'facts' }, [
+      el('span', {}, [document.createTextNode('path '), el('b', { text: exd.path })]),
+      el('span', {}, [document.createTextNode('status '), el('b', { text: String(exd.status) })]),
+      el('span', {}, [document.createTextNode('stream '), el('b', { text: exd.stream ? 'yes' : 'no' })]),
+      el('span', {}, [document.createTextNode('ttfb '), el('b', { text: fmtMS(exd.ttfb_ms) })]),
+      el('span', {}, [document.createTextNode('total '), el('b', { text: fmtMS(exd.duration_ms) })]),
+      el('span', {}, [document.createTextNode('request '), el('b', { text: fmtBytes(exd.request_bytes) })]),
+      el('span', {}, [document.createTextNode('redacted '), el('b', { text: String(exd.redactions || 0) })]),
+      el('span', {}, [document.createTextNode('messages '), el('b', { text: String(bd.message_count || 0) })])
+    ]));
+
+    // verdict + spine
+    const v = verdictBlock(exd, ex.ttl);
+    const verdictSection = el('section', { class: 'block' }, [v]);
+    const spine = spineBlock(exd);
+    if (spine) v.appendChild(spine);
+    if ((exd.diff && exd.diff.suspects || []).length) {
+      const ul = el('ul', { class: 'suspects' });
+      for (const s of exd.diff.suspects) {
+        ul.appendChild(el('li', {}, [
+          el('b', { text: s.reason }),
+          el('span', {}, [el('code', { text: s.path }), document.createTextNode(' · ' + s.sample)])
+        ]));
+      }
+      verdictSection.appendChild(el('div', { class: 'blockhead' }, [el('h2', { text: 'dynamic values inside the cached prefix' })]));
+      verdictSection.appendChild(ul);
+    }
+    host.appendChild(verdictSection);
+
+    // composition
+    const comp = el('section', { class: 'block' });
+    comp.appendChild(el('div', { class: 'blockhead' }, [
+      el('h2', { text: 'context composition' }),
+      el('p', { text: `${fmtTok(bd.total_tokens)} tokens · ${bd.tool_count || 0} tools in ${(bd.tool_groups || []).length} groups · ${bd.cache_control_markers || 0} cache markers` })
+    ]));
+    const wrap = el('div', { class: 'treemap-wrap' });
+    if ((bd.segments || []).length) wrap.appendChild(renderTreemap(bd.segments));
+    const segs = el('div', { class: 'segs' });
+    const top = (bd.segments || []).slice(0, 12);
+    for (const s of top) {
+      const c = (CAT[s.kind] || CAT.history).hex;
+      const row = el('div', { class: 'seg' }, [
+        el('span', { class: 'dot', style: 'background:' + c }),
+        el('span', { class: 'name', text: s.name }),
+        el('span', { class: 'num', text: fmtTok(s.tokens) }),
+        el('span', { class: 'pct', text: fmtPct(s.share) })
+      ]);
+      const bar = el('div', { class: 'bar' });
+      const fill = el('i', {});
+      fill.style.width = Math.max(1, (s.share || 0) * 100).toFixed(1) + '%';
+      fill.style.background = c;
+      bar.appendChild(fill);
+      row.appendChild(bar);
+      segs.appendChild(row);
+    }
+    wrap.appendChild(segs);
+    comp.appendChild(wrap);
+    host.appendChild(comp);
+
+    // tool groups
+    if ((bd.tool_groups || []).length) {
+      const tg = el('section', { class: 'block' });
+      tg.appendChild(el('div', { class: 'blockhead' }, [el('h2', { text: 'tool schema weight by group' })]));
+      const segs2 = el('div', { class: 'segs' });
+      for (const g of bd.tool_groups) {
+        const share = bd.mcp_schema_tokens ? g.tokens / bd.mcp_schema_tokens : 0;
+        const row = el('div', { class: 'seg' }, [
+          el('span', { class: 'dot', style: 'background: var(--indigo)' }),
+          el('span', { class: 'name', text: g.group + ' · ' + g.count + ' tools · largest ' + (g.largest || '–') }),
+          el('span', { class: 'num', text: fmtTok(g.tokens) }),
+          el('span', { class: 'pct', text: fmtPct(share) })
+        ]);
+        const bar = el('div', { class: 'bar' });
+        const fill = el('i', {});
+        fill.style.width = Math.max(1, share * 100).toFixed(1) + '%';
+        fill.style.background = 'var(--indigo)';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+        segs2.appendChild(row);
+      }
+      tg.appendChild(segs2);
+      host.appendChild(tg);
+    }
+
+    // usage
+    const us = el('section', { class: 'block' });
+    us.appendChild(el('div', { class: 'blockhead' }, [
+      el('h2', { text: 'provider usage' }),
+      el('p', { text: exd.usage && exd.usage.reported ? 'reported by the upstream' : 'not reported — costs are estimated from the request' })
+    ]));
+    us.appendChild(usageBlock(exd));
+    host.appendChild(us);
+
+    // bodies
+    const bb = el('section', { class: 'block' });
+    bb.appendChild(el('div', { class: 'blockhead' }, [el('h2', { text: 'request body' })]));
+    bb.appendChild(bodyBlock('request · secrets rehydrated locally', ex.request_body || '', exd.diff && exd.diff.cache_broken ? exd.diff.break_offset : null));
+    host.appendChild(bb);
+
+    host.appendChild(el('div', { class: 'footer-note' }, [
+      el('span', { text: 'agent-xray · loopback only · zero telemetry' }),
+      el('a', { href: '/api/export?format=html', text: 'download report' })
+    ]));
+  }
+
+  // ---------- data ----------
+  async function loadList() {
+    try {
+      const r = await fetch('/api/exchanges?limit=120');
+      const data = await r.json();
+      state.list = data.exchanges || [];
+      state.stats = data.stats;
+      paintStats();
+      renderRail();
+      if (!state.selected && state.list.length) select(state.list[state.list.length - 1].id);
+    } catch (e) { /* proxy may be restarting */ }
+  }
+
+  function paintStats() {
+    const s = state.stats || {};
+    $('#st-req').textContent = fmtInt(s.requests || 0);
+    $('#st-breaks').textContent = fmtInt(s.cache_breaks || 0);
+    $('#st-waste').textContent = fmtUSD(s.wasted_usd || 0);
+  }
+
+  async function select(id) {
+    state.selected = id;
+    renderRail();
+    try {
+      const r = await fetch('/api/exchange?id=' + encodeURIComponent(id));
+      if (!r.ok) return;
+      state.detail = await r.json();
+      renderDetail();
+      const main = $('#detail');
+      main.scrollTop = 0;
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---------- live ----------
+  function connect() {
+    const live = $('#live');
+    const es = new EventSource('/api/stream');
+    es.addEventListener('ready', () => {
+      live.classList.remove('off');
+      $('#livetext').textContent = 'live';
+    });
+    es.addEventListener('exchange', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.stats) { state.stats = d.stats; paintStats(); }
+        let delay = 300;
+        clearTimeout(connect._t);
+        connect._t = setTimeout(loadList, delay);
+      } catch (e) { /* ignore */ }
+    });
+    es.onerror = () => {
+      live.classList.add('off');
+      $('#livetext').textContent = 'reconnecting';
+    };
+  }
+
+  $('#btn-clear').addEventListener('click', async () => {
+    await fetch('/api/clear', { method: 'POST' });
+    state.selected = null; state.detail = null;
+    await loadList();
+    renderDetail();
+  });
+  $('#btn-export').addEventListener('click', () => {
+    window.location.href = '/api/export?format=html';
+  });
+
+  loadList();
+  connect();
+  setInterval(loadList, 10000);
+})();
+</script>
+</body>
+</html>
